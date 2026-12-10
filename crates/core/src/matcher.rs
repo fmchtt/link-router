@@ -92,12 +92,14 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
-/// Regex sugerida para um link: o protocolo e o host, seguidos de `.*`
-/// (`https://git.github.com/abc/abc123` vira `^https://git.github.com.*`).
+/// Regex sugerida para um link: o protocolo e o host exatos, seguidos de porta, caminho,
+/// query ou fragmento (`https://git.github.com/abc/abc123` vira
+/// `^https://git\.github\.com(:[0-9]*)?([/?#].*)?$`).
 ///
 /// Aceita também um domínio ou link sem protocolo (`github.com`, `git.github.com/abc`),
-/// que casa `http` e `https`. Os pontos ficam sem escape para a regex ser legível;
-/// o `^` impede que o host apareça só dentro de outra URL (`?u=https://github.com`).
+/// que casa `http` e `https`. O `^` impede que o host apareça só dentro de outra URL
+/// (`?u=https://github.com`); a fronteira depois do host e os pontos escapados impedem
+/// hosts parecidos (`github.com.evil.io`, `github.com@evil.io`, `github-com.evil.io`).
 pub fn suggest_regex(input: &str) -> Option<String> {
     let input = input.trim();
     let (scheme, rest) = match input.split_once("://") {
@@ -123,8 +125,14 @@ pub fn suggest_regex(input: &str) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c));
     valid.then(|| {
-        let host = host.replace('[', r"\[").replace(']', r"\]");
-        format!("^{}://{host}.*", scheme.as_deref().unwrap_or("https?"))
+        let host = host
+            .replace('.', r"\.")
+            .replace('[', r"\[")
+            .replace(']', r"\]");
+        format!(
+            "^{}://{host}(:[0-9]*)?([/?#].*)?$",
+            scheme.as_deref().unwrap_or("https?")
+        )
     })
 }
 
@@ -171,20 +179,50 @@ mod tests {
         let cases = [
             (
                 "https://git.github.com/abc/abc123",
-                "^https://git.github.com.*",
+                r"^https://git\.github\.com(:[0-9]*)?([/?#].*)?$",
             ),
-            ("http://Example.ORG:8080/a?b=1#c", "^http://example.org.*"),
-            ("https://www.bbc.co.uk/news", "^https://www.bbc.co.uk.*"),
-            ("http://localhost:3000/x", "^http://localhost.*"),
-            ("http://192.168.0.10/x", "^http://192.168.0.10.*"),
-            ("http://[::1]:8080/", r"^http://\[::1\].*"),
-            ("https://github.com./x", "^https://github.com.*"),
-            ("https://my-site.com", "^https://my-site.com.*"),
-            ("https://bücher.de/x", "^https://xn--bcher-kva.de.*"),
+            (
+                "http://Example.ORG:8080/a?b=1#c",
+                r"^http://example\.org(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "https://www.bbc.co.uk/news",
+                r"^https://www\.bbc\.co\.uk(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "http://localhost:3000/x",
+                r"^http://localhost(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "http://192.168.0.10/x",
+                r"^http://192\.168\.0\.10(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "http://[::1]:8080/",
+                r"^http://\[::1\](:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "https://github.com./x",
+                r"^https://github\.com(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "https://my-site.com",
+                r"^https://my-site\.com(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "https://bücher.de/x",
+                r"^https://xn--bcher-kva\.de(:[0-9]*)?([/?#].*)?$",
+            ),
             // sem protocolo: aceita http e https
-            ("github.com", "^https?://github.com.*"),
-            ("git.github.com/abc/abc123", "^https?://git.github.com.*"),
-            ("  GitHub.com  ", "^https?://github.com.*"),
+            ("github.com", r"^https?://github\.com(:[0-9]*)?([/?#].*)?$"),
+            (
+                "git.github.com/abc/abc123",
+                r"^https?://git\.github\.com(:[0-9]*)?([/?#].*)?$",
+            ),
+            (
+                "  GitHub.com  ",
+                r"^https?://github\.com(:[0-9]*)?([/?#].*)?$",
+            ),
         ];
         for (input, want) in cases {
             assert_eq!(suggest_regex(input).as_deref(), Some(want), "{input}");
@@ -219,6 +257,8 @@ mod tests {
         for url in [
             "https://github.com",
             "https://github.com/foo/bar?x=1",
+            "https://github.com?x=1",
+            "https://github.com#topo",
             "https://github.com:8443/",
             "HTTPS://GitHub.com/x",
         ] {
@@ -232,11 +272,23 @@ mod tests {
             "http://github.com/",
             "https://notgithub.com",
             "https://gist.github.com/x",
+            "https://github.com.evil.com/x",
+            "https://github.com@evil.com/x",
+            "https://github.com:x@evil.com/",
+            "https://githubxcom/x",
+            "https://github-com.evil.io/",
             "https://example.com/?u=https://github.com",
             "mailto:fulano@github.com",
             "não é url",
         ] {
             assert!(r.resolve(url).is_none(), "{url}");
+        }
+
+        // o escape dos pontos vale também para subdomínios
+        let sub = router(&[from_link("https://git.github.com/x", "zen")]);
+        assert!(sub.resolve("https://git.github.com/").is_some());
+        for url in ["https://gitxgithub.com/", "https://git.github.com.evil.io/"] {
+            assert!(sub.resolve(url).is_none(), "{url}");
         }
     }
 

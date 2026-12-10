@@ -155,6 +155,8 @@ fn no_rule_without_dialog_uses_fallback_browser() {
     );
 }
 
+// usa o gancho LINKROUTER_TEST_PICK, que só existe em builds de debug
+#[cfg(debug_assertions)]
 #[test]
 fn picked_browser_opens_and_remember_saves_the_suggested_regex() {
     let env = Env::new("");
@@ -172,10 +174,10 @@ fn picked_browser_opens_and_remember_saves_the_suggested_regex() {
         "--new-tab\nhttps://git.github.com/abc/abc123\n"
     );
 
-    // protocolo e host, seguidos de `.*`
+    // protocolo e host exatos, com fronteira depois do host
     let rules = String::from_utf8(env.run(&["rules"]).stdout).unwrap();
     assert!(
-        rules.contains("^https://git.github.com.*  ->  zen.desktop"),
+        rules.contains(r"^https://git\.github\.com(:[0-9]*)?([/?#].*)?$  ->  zen.desktop"),
         "{rules}"
     );
     // vale para o mesmo host, mas não para outros
@@ -183,8 +185,12 @@ fn picked_browser_opens_and_remember_saves_the_suggested_regex() {
     assert!(hit("https://git.github.com/outra/coisa").contains("zen.desktop"));
     assert!(hit("https://notgit.github.com/").contains("Nenhuma regra"));
     assert!(hit("http://git.github.com/").contains("Nenhuma regra"));
+    assert!(hit("https://git.github.com.evil.io/").contains("Nenhuma regra"));
+    assert!(hit("https://gitxgithub.com/").contains("Nenhuma regra"));
 }
 
+// usa o gancho LINKROUTER_TEST_PICK, que só existe em builds de debug
+#[cfg(debug_assertions)]
 #[test]
 fn edited_regex_from_the_picker_is_what_gets_saved() {
     let env = Env::new("");
@@ -203,6 +209,8 @@ fn edited_regex_from_the_picker_is_what_gets_saved() {
     );
 }
 
+// usa o gancho LINKROUTER_TEST_PICK, que só existe em builds de debug
+#[cfg(debug_assertions)]
 #[test]
 fn picked_browser_without_remember_saves_nothing_and_cancel_opens_nothing() {
     let env = Env::new("");
@@ -237,12 +245,15 @@ fn cli_add_rules_test_and_remove() {
     };
 
     let added = ok(&["add", "--domain", "https://www.Reddit.com/r/rust", "zen"]);
-    assert!(added.contains("^https://www.reddit.com.*"), "{added}");
+    assert!(
+        added.contains(r"^https://www\.reddit\.com(:[0-9]*)?([/?#].*)?$"),
+        "{added}"
+    );
     ok(&["add", r"^https://youtube\.com/watch", "firefox"]);
 
     let rules = ok(&["rules"]);
     assert!(
-        rules.contains("^https://www.reddit.com.*  ->  zen.desktop"),
+        rules.contains(r"^https://www\.reddit\.com(:[0-9]*)?([/?#].*)?$  ->  zen.desktop"),
         "{rules}"
     );
     assert!(
@@ -253,7 +264,10 @@ fn cli_add_rules_test_and_remove() {
     assert!(ok(&["test", "https://www.reddit.com/r/rust/x"]).contains("zen.desktop"));
     let none = ok(&["test", "https://old.reddit.com/a"]);
     assert!(none.contains("Nenhuma regra"), "{none}");
-    assert!(none.contains("^https://old.reddit.com.*"), "{none}");
+    assert!(
+        none.contains(r"^https://old\.reddit\.com(:[0-9]*)?([/?#].*)?$"),
+        "{none}"
+    );
 
     // navegador inexistente e regex inválida são recusados e não gravam nada
     assert!(!env.run(&["add", "a\\.com", "opera"]).status.success());
@@ -274,6 +288,72 @@ fn no_arguments_without_display_prints_the_saved_rules() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("config.toml"), "{text}");
     assert!(text.contains("minha-org"), "{text}");
+}
+
+const DEAD: &str = "[Desktop Entry]\nType=Application\nName=Morto\n\
+                     Exec=/nao/existe/navegador %u\nMimeType=x-scheme-handler/https;\n";
+
+#[test]
+fn rule_browser_that_vanished_from_disk_does_not_break_the_click() {
+    let env = Env::new(
+        "fallback = \"zen.desktop\"\n[[rule]]\npattern = '^https://a\\.com'\nbrowser = \"dead.desktop\"\n",
+    );
+    fs::write(env.root.path().join("data/applications/dead.desktop"), DEAD).unwrap();
+    let out = env.run(&["https://a.com/x"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // sem tela para perguntar, cai no fallback
+    assert_eq!(env.wait_for("zen").unwrap(), "--new-tab\nhttps://a.com/x\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("dead.desktop"));
+}
+
+#[test]
+fn dead_fallback_tries_the_other_browsers() {
+    let env = Env::new("fallback = \"dead.desktop\"\n");
+    fs::write(env.root.path().join("data/applications/dead.desktop"), DEAD).unwrap();
+    let out = env.run(&["https://b.com/"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        env.wait_for("firefox").unwrap(),
+        "--new-tab\nhttps://b.com/\n"
+    );
+}
+
+#[test]
+fn desktop_with_missing_try_exec_is_not_listed() {
+    let env = Env::new("");
+    fs::write(
+        env.root.path().join("data/applications/ghost.desktop"),
+        format!("{DEAD}TryExec=/nao/existe/navegador\n"),
+    )
+    .unwrap();
+    let out = String::from_utf8(env.run(&["browsers"]).stdout).unwrap();
+    assert!(!out.contains("ghost.desktop"), "{out}");
+    assert!(out.contains("zen.desktop"), "{out}");
+}
+
+#[test]
+fn closed_stdout_does_not_panic() {
+    let env = Env::new(CONFIG);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_linkrouter"))
+        .arg("rules")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_CONFIG_HOME", env.root.path().join("config"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take()); // leitor fecha antes de a saída ser escrita
+    let out = child.wait_with_output().unwrap();
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
 }
 
 #[test]

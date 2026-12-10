@@ -167,6 +167,7 @@ impl Entry {
     }
 }
 
+#[derive(Clone)]
 pub struct Palette {
     pub bg: Hsla,
     pub card: Hsla,
@@ -186,11 +187,7 @@ impl Palette {
     }
 
     fn from_kde() -> Option<Self> {
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
-            })?;
+        let config = linkrouter_core::config::xdg_config_home()?;
         let content = std::fs::read_to_string(config.join("kdeglobals")).ok()?;
         let color = |section: &str, key: &str| kde_color(&content, section, key);
         let text = color("Colors:Window", "ForegroundNormal")?;

@@ -174,11 +174,16 @@ impl Config {
     }
 }
 
-pub fn config_dir() -> PathBuf {
+/// `$XDG_CONFIG_HOME` (só se for absoluto, como manda a especificação XDG) ou `~/.config`.
+pub fn xdg_config_home() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+pub fn config_dir() -> PathBuf {
+    xdg_config_home()
         .unwrap_or_else(|| PathBuf::from(".config"))
         .join(APP_DIR)
 }

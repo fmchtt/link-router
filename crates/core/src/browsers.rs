@@ -198,13 +198,27 @@ fn desktop_id(root: &Path, path: &Path) -> Option<String> {
     Some(parts.join("-"))
 }
 
+/// `programa` (caminho ou nome procurado no `PATH`) existe e é executável?
+fn program_exists(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return executable(Path::new(program));
+    }
+    env::var_os("PATH")
+        .is_some_and(|paths| env::split_paths(&paths).any(|d| executable(&d.join(program))))
+}
+
 /// Interpreta um `.desktop`. Devolve `Some` apenas se for um navegador
 /// (trata `http`/`https` ou tem a categoria `WebBrowser`) que não seja o próprio linkrouter.
 pub fn parse_browser(id: &str, source: &Path, content: &str) -> Option<Browser> {
     if id == SELF_DESKTOP_ID {
         return None;
     }
-    let (mut typ, mut name, mut exec, mut icon) = (None, None, None, None);
+    let (mut typ, mut name, mut exec, mut icon, mut try_exec) = (None, None, None, None, None);
     let (mut mime, mut categories, mut hidden) = ("", "", false);
     let mut in_entry = false;
 
@@ -224,6 +238,7 @@ pub fn parse_browser(id: &str, source: &Path, content: &str) -> Option<Browser> 
             "Type" => typ = Some(value),
             "Name" => name = Some(value),
             "Exec" => exec = Some(value),
+            "TryExec" => try_exec = Some(value),
             "Icon" => icon = Some(value),
             "MimeType" => mime = value,
             "Categories" => categories = value,
@@ -238,6 +253,11 @@ pub fn parse_browser(id: &str, source: &Path, content: &str) -> Option<Browser> 
         .any(|m| matches!(m, "x-scheme-handler/https" | "x-scheme-handler/http"))
         || categories.split(';').any(|c| c == "WebBrowser");
     if hidden || typ != Some("Application") || !handles_web {
+        return None;
+    }
+    // `TryExec` é como o .desktop diz que o programa foi desinstalado: um arquivo
+    // esquecido não pode esconder o navegador do sistema nem virar destino de links.
+    if try_exec.is_some_and(|t| !t.is_empty() && !program_exists(t)) {
         return None;
     }
     let exec = exec.filter(|e| !e.is_empty())?;
@@ -326,6 +346,21 @@ mod tests {
             "MimeType=x-scheme-handler/https;\nNoDisplay=true",
         );
         assert!(parse_browser("b.desktop", Path::new("/x"), &hidden).is_none());
+    }
+
+    #[test]
+    fn try_exec_must_point_to_an_existing_program() {
+        let web = "MimeType=x-scheme-handler/https;";
+        let parses = |extra: &str| {
+            let content = desktop("B", "b %u", &format!("{web}\n{extra}"));
+            parse_browser("b.desktop", Path::new("/x"), &content).is_some()
+        };
+        assert!(parses(""));
+        assert!(parses("TryExec="));
+        assert!(parses("TryExec=/bin/sh"));
+        assert!(parses("TryExec=sh")); // procurado no PATH
+        assert!(!parses("TryExec=/nao/existe/navegador"));
+        assert!(!parses("TryExec=programa-que-nao-existe-xyz"));
     }
 
     #[test]

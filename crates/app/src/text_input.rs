@@ -67,7 +67,7 @@ pub struct TextInput {
     pub focus: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
-    dark: bool,
+    palette: Palette,
     /// Seleção em bytes; vazia = só o cursor.
     selected: Range<usize>,
     /// O cursor está no começo da seleção.
@@ -81,12 +81,12 @@ pub struct TextInput {
 }
 
 impl TextInput {
-    pub fn new(placeholder: &'static str, dark: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(placeholder: &'static str, palette: Palette, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
             content: SharedString::default(),
             placeholder: placeholder.into(),
-            dark,
+            palette,
             selected: 0..0,
             reversed: false,
             marked: None,
@@ -407,7 +407,7 @@ impl Focusable for TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::new(self.dark);
+        let p = self.palette.clone();
         let focused = self.focus.is_focused(window);
         div()
             .key_context(CONTEXT)

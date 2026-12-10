@@ -30,6 +30,7 @@ pub struct Request<'a> {
 }
 
 pub fn pick(req: &Request) -> Outcome {
+    #[cfg(debug_assertions)]
     if let Some(scripted) = scripted(req) {
         return scripted;
     }
@@ -42,7 +43,9 @@ pub fn pick(req: &Request) -> Outcome {
 
 /// Gancho de teste: `LINKROUTER_TEST_PICK=cancel`, `=<desktop_id>`, `=<desktop_id>,remember`
 /// (salva a regex sugerida) ou `=<desktop_id>,remember=<regex>` responde no lugar da janela,
-/// para os testes e2e cobrirem o fluxo "sem regra".
+/// para os testes e2e cobrirem o fluxo "sem regra". Só existe em builds de debug: o binário
+/// instalado (`--release`) nunca olha essa variável.
+#[cfg(debug_assertions)]
 fn scripted(req: &Request) -> Option<Outcome> {
     let v = std::env::var("LINKROUTER_TEST_PICK").ok()?;
     let (id, flag) = v.split_once(',').unwrap_or((&v, ""));

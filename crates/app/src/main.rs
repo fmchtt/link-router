@@ -7,16 +7,24 @@ mod text_input;
 #[cfg(feature = "gui")]
 mod ui;
 
-use std::process::ExitCode;
+use std::{io::Write, process::ExitCode};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use linkrouter_core::{
+    Error,
     browsers::{self, Browser},
     config::{self, Config, Rule},
     launcher,
     matcher::{self, Router},
 };
+
+/// Como `println!`, mas sem panic quando a saída fecha antes (`linkrouter rules | head`).
+macro_rules! out {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
 
 #[derive(Parser)]
 #[command(
@@ -64,7 +72,14 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("linkrouter: {e:#}");
+            // `{e:#}` repetiria a causa quando a própria mensagem já a inclui
+            let mut msg = e.to_string();
+            for cause in e.chain().skip(1).map(|c| c.to_string()) {
+                if !msg.contains(&cause) {
+                    msg = format!("{msg}: {cause}");
+                }
+            }
+            eprintln!("linkrouter: {msg}");
             ExitCode::FAILURE
         }
     }
@@ -86,20 +101,20 @@ fn run_command(cmd: Command) -> Result<()> {
         Command::Browsers => {
             let list = browsers::discover();
             if list.is_empty() {
-                println!("Nenhum navegador encontrado.");
+                out!("Nenhum navegador encontrado.");
             }
             for b in list {
-                println!("{:<32} {}", b.desktop_id, b.name);
+                out!("{:<32} {}", b.desktop_id, b.name);
             }
             Ok(())
         }
         Command::Rules => {
             let cfg = Config::load()?;
             if cfg.rules.is_empty() {
-                println!("Nenhuma regra. Adicione com: linkrouter add --domain github.com zen");
+                out!("Nenhuma regra. Adicione com: linkrouter add --domain github.com zen");
             }
             for (i, r) in cfg.rules.iter().enumerate() {
-                println!("{:>3}. {}  ->  {}", i + 1, r.pattern, r.browser);
+                out!("{:>3}. {}  ->  {}", i + 1, r.pattern, r.browser);
             }
             Ok(())
         }
@@ -115,14 +130,14 @@ fn run_command(cmd: Command) -> Result<()> {
             } else {
                 Rule::new(&pattern, &b.desktop_id)?
             };
-            println!("{}  ->  {} ({})", rule.pattern, b.name, b.desktop_id);
+            out!("{}  ->  {} ({})", rule.pattern, b.name, b.desktop_id);
             Config::update(|c| c.add_rule(rule))?;
             Ok(())
         }
         Command::Remove { number } => {
             let removed = Config::update(|c| number.checked_sub(1).and_then(|i| c.remove_rule(i)))?;
             match removed {
-                Some(r) => println!("Removida: {} -> {}", r.pattern, r.browser),
+                Some(r) => out!("Removida: {} -> {}", r.pattern, r.browser),
                 None => bail!("não existe a regra {number} (veja `linkrouter rules`)"),
             }
             Ok(())
@@ -134,11 +149,11 @@ fn run_command(cmd: Command) -> Result<()> {
                 eprintln!("regra {} inválida (ignorada): {e}", i + 1);
             }
             match router.resolve(&url) {
-                Some(r) => println!("{}  ->  {}", r.pattern, r.browser),
+                Some(r) => out!("{}  ->  {}", r.pattern, r.browser),
                 None => {
-                    println!("Nenhuma regra casa. O linkrouter perguntaria o navegador.");
+                    out!("Nenhuma regra casa. O linkrouter perguntaria o navegador.");
                     if let Some(p) = matcher::suggest_regex(&url) {
-                        println!("Regex sugerida para salvar: {p}");
+                        out!("Regex sugerida para salvar: {p}");
                     }
                 }
             }
@@ -166,7 +181,15 @@ fn open_url(url: &str) -> Result<()> {
 
     if let Some(rule) = router.resolve(url) {
         match find(&list, &rule.browser) {
-            Some(b) => return Ok(launcher::launch(b, url)?),
+            // um programa que sumiu do disco não pode derrubar o clique: cai no seletor
+            Some(b) => match launcher::launch(b, url) {
+                Ok(()) => return Ok(()),
+                Err(e @ Error::InvalidUrl(_)) => return Err(e.into()),
+                Err(e) => eprintln!(
+                    "linkrouter: não consegui abrir em `{}` (regra `{}`): {e}; perguntando",
+                    b.desktop_id, rule.pattern
+                ),
+            },
             None => eprintln!(
                 "linkrouter: o navegador `{}` da regra `{}` não está instalado; perguntando",
                 rule.browser, rule.pattern
@@ -184,12 +207,8 @@ fn open_url(url: &str) -> Result<()> {
     match picker::pick(&request) {
         picker::Outcome::Cancel => Ok(()),
         picker::Outcome::Unavailable => {
-            let b = cfg
-                .fallback
-                .as_deref()
-                .and_then(|id| find(&list, id))
-                .unwrap_or(&list[0]);
-            Ok(launcher::launch(b, url)?)
+            let preferred = cfg.fallback.as_deref().and_then(|id| find(&list, id));
+            launch_any(&list, preferred, url)
         }
         picker::Outcome::Open { browser, remember } => {
             let b = find(&list, &browser).context("navegador escolhido sumiu")?;
@@ -214,10 +233,33 @@ fn open_settings() -> Result<()> {
     if ui::has_display() && manager::run() {
         return Ok(());
     }
-    println!("Config: {}\n", config::config_path().display());
+    out!("Config: {}\n", config::config_path().display());
     run_command(Command::Rules)?;
-    println!("\nVeja os demais comandos com: linkrouter --help");
+    out!("\nVeja os demais comandos com: linkrouter --help");
     Ok(())
+}
+
+/// Abre no navegador preferido e, se ele falhar, no primeiro outro que funcionar.
+fn launch_any(list: &[Browser], preferred: Option<&Browser>, url: &str) -> Result<()> {
+    let others = list
+        .iter()
+        .filter(|b| preferred.is_none_or(|p| p.desktop_id != b.desktop_id));
+    let mut last = None;
+    for b in preferred.into_iter().chain(others) {
+        match launcher::launch(b, url) {
+            Ok(()) => return Ok(()),
+            // URL recusada: nenhum navegador a aceitaria
+            Err(e @ Error::InvalidUrl(_)) => return Err(e.into()),
+            Err(e) => {
+                eprintln!("linkrouter: não consegui abrir em `{}`: {e}", b.desktop_id);
+                last = Some(e);
+            }
+        }
+    }
+    Err(last.map_or_else(
+        || anyhow::anyhow!("nenhum navegador encontrado"),
+        Into::into,
+    ))
 }
 
 fn find<'a>(list: &'a [Browser], desktop_id: &str) -> Option<&'a Browser> {

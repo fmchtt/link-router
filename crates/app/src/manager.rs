@@ -23,21 +23,21 @@ const DANGER: u32 = 0xda4453;
 pub fn run() -> bool {
     let entries: Vec<Entry> = browsers::discover().iter().map(Entry::new).collect();
     ui::run_window(size(px(WIDTH), px(HEIGHT)), true, move |window, cx| {
-        let dark = ui::is_dark(window);
+        let palette = Palette::new(ui::is_dark(window));
         let input = cx.new(|cx| {
             TextInput::new(
                 "Regex aplicada à URL completa, ou um link/domínio para gerar",
-                dark,
+                palette.clone(),
                 cx,
             )
         });
         input.focus_handle(cx).focus(window);
-        cx.new(|_| Manager::new(dark, entries, input))
+        cx.new(|_| Manager::new(palette, entries, input))
     })
 }
 
 struct Manager {
-    dark: bool,
+    palette: Palette,
     entries: Vec<Entry>,
     config: Config,
     input: Entity<TextInput>,
@@ -49,9 +49,9 @@ struct Manager {
 }
 
 impl Manager {
-    fn new(dark: bool, entries: Vec<Entry>, input: Entity<TextInput>) -> Self {
+    fn new(palette: Palette, entries: Vec<Entry>, input: Entity<TextInput>) -> Self {
         let mut this = Self {
-            dark,
+            palette,
             entries,
             config: Config::default(),
             input,
@@ -304,7 +304,7 @@ fn button(
 
 impl Render for Manager {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::new(self.dark);
+        let p = self.palette.clone();
 
         let fallback = match self.config.fallback.as_deref() {
             Some(id) => self

@@ -79,20 +79,22 @@ coloque as regras mais específicas antes das mais gerais. A sintaxe é a do cra
 
 ### Regex sugerida
 
-Para não escrever regex à mão, o Link Router sugere uma a partir do link: o **protocolo e o host,
-seguidos de `.*`**. Para `https://git.github.com/abc/abc123`:
+Para não escrever regex à mão, o Link Router sugere uma a partir do link: o **protocolo e o host
+exatos**, seguidos de porta, caminho, query ou fragmento. Para `https://git.github.com/abc/abc123`:
 
 ```
-^https://git.github.com.*
+^https://git\.github\.com(:[0-9]*)?([/?#].*)?$
 ```
 
 A sugestão aparece já preenchida no seletor (editável), no botão **Gerar de link/domínio** das
 configurações e em `linkrouter add --domain`. Sem protocolo (`github.com`), casa `http` e `https`.
 
-- O `^` evita que o host apareça só dentro de outra URL (`?u=https://github.com`), e o protocolo
-  evita falsos positivos como `notgithub.com`.
-- Os pontos ficam sem escape para a regex ser legível e fácil de editar. Para restringir a um
-  caminho, troque o `.*`: `^https://github\.com/minha-org/.*`.
+- O `^` e o protocolo evitam que o host apareça só dentro de outra URL (`?u=https://github.com`)
+  e falsos positivos como `notgithub.com`.
+- Os pontos escapados e a fronteira depois do host (porta opcional e depois `/`, `?`, `#` ou o fim)
+  evitam hosts parecidos: `github.com.evil.io`, `github.com@evil.io`, `github.com:x@evil.io` e
+  `github-com.evil.io` **não** casam a regra de `github.com`. Subdomínios (`gist.github.com`) também não: cada host tem a sua regra.
+- Para restringir a um caminho, edite o final: `^https://github\.com/minha-org/.*`.
 - O texto é comparado com a URL como veio e com a URL normalizada (esquema e host em minúsculas,
   domínios com acento em punycode).
 
@@ -108,7 +110,7 @@ pattern = '^https://github\.com/minha-org/.*'
 browser = "zen.desktop"
 
 [[rule]]
-pattern = '^https://git.github.com.*'
+pattern = '^https://git\\.github\\.com(:[0-9]*)?([/?#].*)?$'
 browser = "firefox.desktop"
 ```
 
@@ -154,7 +156,7 @@ linkrouter <url>                             # abre a URL pelas regras (é o que
 linkrouter browsers                          # navegadores detectados
 linkrouter rules                             # regras em ordem de prioridade
 linkrouter add '^https://github\.com/minha-org/' zen   # regex; o navegador aceita parte do nome
-linkrouter add --domain git.github.com fire            # gera ^https?://git.github.com.*
+linkrouter add --domain git.github.com fire            # gera ^https?://git\.github\.com(:[0-9]*)?([/?#].*)?$
 linkrouter remove 2                          # remove a regra de número 2
 linkrouter test https://gist.github.com/x    # qual regra casaria, sem abrir nada
 linkrouter install | uninstall               # registra / remove como navegador padrão
@@ -163,7 +165,11 @@ linkrouter install | uninstall               # registra / remove como navegador 
 ## Comportamento sem interface
 
 - Sem tela (`WAYLAND_DISPLAY`/`DISPLAY` vazios) ou sem GPU/Vulkan, o Link Router não consegue
-  perguntar: abre no `fallback` da config (ou no primeiro navegador detectado).
+  perguntar: abre no `fallback` da config (ou no primeiro navegador detectado) e, se esse falhar,
+  tenta os demais.
+- Se o navegador de uma regra não abre (por exemplo, o programa foi removido), o Link Router avisa
+  no `stderr` e cai no seletor. `.desktop` com `TryExec` apontando para um programa inexistente
+  é ignorado na descoberta.
 - Os ícones vêm do `Icon=` do `.desktop` (tema do KDE, `hicolor`, Flatpak, `pixmaps`); sem ícone,
   a janela mostra a inicial do navegador.
 - URLs que começam com `-` são recusadas, para nunca serem interpretadas como opção pelo navegador.
@@ -187,7 +193,8 @@ docs/         # capturas de tela do README
 ```
 
 - `LINKROUTER_TEST_PICK=<id.desktop>[,remember[=<regex>]]|cancel` responde no lugar da janela de
-  escolha e é usado pelos testes e2e.
+  escolha e é usado pelos testes e2e. Só existe em builds de debug (`cargo build`/`cargo test`);
+  o binário de `cargo install` ignora a variável.
 - O GPUI muda de API entre versões, por isso a dependência está fixada em `=0.2.2`. O `xattr`
   0.2.3 que ele puxa referencia `libc::ENOATTR`, que deixou de existir nos `libc` recentes; a
   cópia em `vendor/` só troca por `ENODATA` no Linux e pode ser removida quando o GPUI subir para

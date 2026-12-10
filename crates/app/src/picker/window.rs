@@ -42,12 +42,13 @@ pub fn run(req: &Request) -> Outcome {
     let out = result.clone();
 
     let shown = ui::run_window(size(px(WIDTH), px(height)), false, move |window, cx| {
-        let dark = ui::is_dark(window);
+        let palette = Palette::new(ui::is_dark(window));
         let focus = cx.focus_handle();
         focus.focus(window);
         let input = pattern.map(|pattern| {
             cx.new(|cx| {
-                let mut input = TextInput::new("Regex que escolhe o navegador", dark, cx);
+                let mut input =
+                    TextInput::new("Regex que escolhe o navegador", palette.clone(), cx);
                 input.set_content(&pattern, cx);
                 input
             })
@@ -66,7 +67,7 @@ pub fn run(req: &Request) -> Outcome {
                 .detach();
             }
             Picker {
-                dark,
+                palette,
                 entries,
                 url: url.into(),
                 host: host.unwrap_or_default().into(),
@@ -91,7 +92,7 @@ pub fn run(req: &Request) -> Outcome {
 }
 
 struct Picker {
-    dark: bool,
+    palette: Palette,
     entries: Vec<Entry>,
     url: SharedString,
     host: SharedString,
@@ -310,7 +311,7 @@ impl Picker {
 
 impl Render for Picker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::new(self.dark);
+        let p = self.palette.clone();
 
         let header = div()
             .flex_none()

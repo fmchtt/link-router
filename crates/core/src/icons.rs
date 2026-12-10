@@ -5,11 +5,11 @@
 //! tamanho de sobra para a interface (64, 128...) e usa SVG como último recurso.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
-use crate::browsers::applications_dirs;
+use crate::{browsers::applications_dirs, config::xdg_config_home};
 
 /// Tamanhos de PNG, do mais desejável (nítido sem ser pesado) ao menos.
 const PNG_SIZES: [u32; 7] = [64, 128, 48, 96, 256, 32, 512];
@@ -76,9 +76,7 @@ fn in_theme(dir: &Path, name: &str) -> Option<PathBuf> {
 
 /// Tema de ícones escolhido no KDE (`[Icons] Theme=` em `kdeglobals`).
 fn current_theme() -> Option<String> {
-    let config_home = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let config_home = xdg_config_home()?;
     theme_from_kdeglobals(&fs::read_to_string(config_home.join("kdeglobals")).ok()?)
 }
 
