@@ -1,0 +1,19 @@
+[package]
+name = "linkrouter-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Núcleo do linkrouter: config, matcher de regras, descoberta de navegadores e launcher"
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+shell-words.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

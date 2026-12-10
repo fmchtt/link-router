@@ -1,0 +1,22 @@
+[package]
+name = "linkrouter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Roteador de links: escolhe o navegador por regex ao abrir uma URL"
+
+[features]
+default = ["gui"]
+# Janela do seletor em GPUI. Sem ela o linkrouter nunca pergunta e usa o `fallback`.
+gui = ["dep:gpui"]
+
+[dependencies]
+linkrouter-core = { path = "../core" }
+anyhow.workspace = true
+clap.workspace = true
+gpui = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
